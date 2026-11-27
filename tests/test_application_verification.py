@@ -6,6 +6,7 @@ from src.agent.computer_observer import ComputerObserver
 from src.agent.verifier import Verifier
 from src.agent.task_planner import TaskPlanner
 from src.agent.decision_engine import DecisionEngine
+from src.agent.recovery_manager import RecoveryManager
 
 
 executor = TaskExecutor()
@@ -13,6 +14,7 @@ observer = ComputerObserver()
 verifier = Verifier()
 planner = TaskPlanner()
 decision_engine = DecisionEngine()
+recovery = RecoveryManager(max_retries=2)
 
 
 # Step 1: Define the user's goal
@@ -23,9 +25,7 @@ goal = {
 
 
 # Step 2: Observe the computer
-application_running = observer.is_application_running(
-    "notepad"
-)
+application_running = observer.is_application_running("notepad")
 
 print("\nNotepad already running:", application_running)
 
@@ -41,7 +41,14 @@ for step in plan:
     print(step)
 
 
-# Step 4: Execute the plan
+# Step 4: Find the launch action
+launch_action = {
+    "action": "launch_application",
+    "application": "notepad"
+}
+
+
+# Step 5: Execute the plan
 completed_steps = set()
 
 while True:
@@ -58,12 +65,18 @@ while True:
 
     if action["action"] == "launch_application":
 
-        result = executor.execute_action(action)
+        while True:
 
-        if not result:
-            raise RuntimeError("Application launch failed")
+            result = executor.execute_action(action)
 
-        time.sleep(2)
+            if result:
+                time.sleep(2)
+                break
+
+            if not recovery.should_retry(action):
+                raise RuntimeError("Application launch failed")
+
+        completed_steps.add(action["step"])
 
     elif action["action"] == "verify_application":
 
@@ -72,10 +85,23 @@ while True:
             observer
         )
 
-        if not result:
-            raise RuntimeError("Application verification failed")
+        while not result:
 
-    completed_steps.add(action["step"])
+            print("Verification failed. Attempting recovery.")
+
+            if not recovery.should_retry(launch_action):
+                raise RuntimeError("Application verification failed")
+
+            executor.execute_action(launch_action)
+            time.sleep(2)
+
+            result = verifier.verify_application_opened(
+                action["application"],
+                observer
+            )
+
+        recovery.reset(launch_action)
+        completed_steps.add(action["step"])
 
 
 print("\nALL AGENT WORKFLOW STEPS COMPLETED!")
