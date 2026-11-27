@@ -1,6 +1,6 @@
-
 .venv/
 __pycache__/
 *.pyc
 .env
 .vscode/
+data/agent_memory.json
