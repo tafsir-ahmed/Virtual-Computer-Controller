@@ -6,7 +6,21 @@ class RecoveryManager:
         self.max_retries = max_retries
         self.retry_counts = {}
 
-    def should_retry(self, action):
+    def should_retry(self, action, failure_type="temporary"):
+
+        # Permanent failures should not be retried.
+        if failure_type == "permanent":
+
+            print("Permanent failure detected. Recovery stopped.")
+
+            return False
+
+        # Reject unknown failure categories.
+        if failure_type not in ["temporary", "verification"]:
+
+            raise ValueError(
+                f"Unknown failure type: {failure_type}"
+            )
 
         action_key = (
             action["action"],

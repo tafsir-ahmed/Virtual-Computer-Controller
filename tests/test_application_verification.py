@@ -41,7 +41,7 @@ for step in plan:
     print(step)
 
 
-# Step 4: Find the launch action
+# Step 4: Prepare the launch action
 launch_action = {
     "action": "launch_application",
     "application": "notepad"
@@ -73,7 +73,12 @@ while True:
                 time.sleep(2)
                 break
 
-            if not recovery.should_retry(action):
+            if action["application"] not in executor.applications:
+                failure_type = "permanent"
+            else:
+                failure_type = "temporary"
+
+            if not recovery.should_retry(action, failure_type):
                 raise RuntimeError("Application launch failed")
 
         completed_steps.add(action["step"])
@@ -89,10 +94,27 @@ while True:
 
             print("Verification failed. Attempting recovery.")
 
-            if not recovery.should_retry(launch_action):
+            if not recovery.should_retry(
+                launch_action,
+                "verification"
+            ):
                 raise RuntimeError("Application verification failed")
 
-            executor.execute_action(launch_action)
+            launch_result = executor.execute_action(launch_action)
+
+            if not launch_result:
+
+                if action["application"] not in executor.applications:
+                    failure_type = "permanent"
+                else:
+                    failure_type = "temporary"
+
+                if not recovery.should_retry(
+                    launch_action,
+                    failure_type
+                ):
+                    raise RuntimeError("Recovery launch failed")
+
             time.sleep(2)
 
             result = verifier.verify_application_opened(
