@@ -4,6 +4,15 @@ import mediapipe as mp
 import pyautogui
 import time
 
+# --------------------------------------------------
+# PERFORMANCE OPTIMIZATION
+# --------------------------------------------------
+
+# Remove PyAutoGUI's default delay after each action.
+# Keep the failsafe enabled.
+pyautogui.PAUSE = 0
+
+
 from src.ml.feature_extractor import extract_features
 from src.ml.predict_gesture import predict_gesture
 from src.ml.prediction_smoother import PredictionSmoother
@@ -45,7 +54,10 @@ RunningMode = mp.tasks.vision.RunningMode
 options = HandLandmarkerOptions(
     base_options=BaseOptions(model_asset_path=MODEL_PATH),
     running_mode=RunningMode.VIDEO,
-    num_hands=1
+    num_hands=1,
+    min_hand_detection_confidence=0.5,
+    min_hand_presence_confidence=0.5,
+    min_tracking_confidence=0.4
 )
 
 
@@ -75,6 +87,26 @@ last_mouse_x = None
 last_mouse_y = None
 
 previous_gesture = None
+
+
+# FPS measurement variables
+fps_start_time = time.perf_counter()
+controller_start_time = time.perf_counter()
+
+fps_frame_count = 0
+total_frames = 0
+current_fps = 0.0
+
+
+# Detailed performance profiling
+profile = {
+    "camera": [],
+    "mediapipe": [],
+    "feature_extraction": [],
+    "knn_prediction": [],
+    "controller_actions": [],
+    "display": []
+}
 
 
 # --------------------------------------------------
@@ -191,10 +223,23 @@ else:
 
             while True:
 
+                # --------------------------------------
+                # 6A. CAMERA TIMING
+                # --------------------------------------
+
+                stage_start = time.perf_counter()
+
                 success, frame = camera.read()
+
+                profile["camera"].append(
+                    (time.perf_counter() - stage_start) * 1000
+                )
 
                 if not success:
                     break
+
+                total_frames += 1
+                fps_frame_count += 1
 
                 frame = cv2.flip(frame, 1)
 
@@ -210,9 +255,19 @@ else:
 
                 timestamp_ms = time.monotonic_ns() // 1_000_000
 
+                # --------------------------------------
+                # 6B. MEDIAPIPE TIMING
+                # --------------------------------------
+
+                stage_start = time.perf_counter()
+
                 result = landmarker.detect_for_video(
                     mp_image,
                     timestamp_ms
+                )
+
+                profile["mediapipe"].append(
+                    (time.perf_counter() - stage_start) * 1000
                 )
 
                 screen_x = None
@@ -233,19 +288,31 @@ else:
                     hand = result.hand_landmarks[0]
 
                     # ----------------------------------
-                    # 8. ML FEATURE EXTRACTION
+                    # 8. FEATURE EXTRACTION TIMING
                     # ----------------------------------
 
+                    stage_start = time.perf_counter()
+
                     features = extract_features(hand)
+
+                    profile["feature_extraction"].append(
+                        (time.perf_counter() - stage_start) * 1000
+                    )
 
                     if features is not None:
 
                         # ----------------------------------
-                        # 9. KNN PREDICTION
+                        # 9. KNN PREDICTION TIMING
                         # ----------------------------------
+
+                        stage_start = time.perf_counter()
 
                         raw_gesture, confidence = predict_gesture(
                             features
+                        )
+
+                        profile["knn_prediction"].append(
+                            (time.perf_counter() - stage_start) * 1000
                         )
 
                         smoothed_gesture = prediction_smoother.update(
@@ -266,8 +333,6 @@ else:
                                 hand
                             )
 
-                        # Require both ML recognition and
-                        # two-finger activation for scrolling.
                         effective_gesture = smoothed_gesture
 
                         if (
@@ -278,8 +343,10 @@ else:
                             effective_gesture = "MOVE"
 
                         # ----------------------------------
-                        # 11. FSM STATE SELECTION
+                        # 11. CONTROLLER ACTION TIMING
                         # ----------------------------------
+
+                        action_start = time.perf_counter()
 
                         current_state = agent.update(
                             hand_detected=True,
@@ -287,7 +354,6 @@ else:
                             mouse_button_down=mouse_button_down
                         )
 
-                        # Detect entry into right-click state.
                         right_click_event = (
                             smoothed_gesture == "RIGHT_CLICK"
                             and previous_gesture != "RIGHT_CLICK"
@@ -414,6 +480,10 @@ else:
 
                         previous_gesture = smoothed_gesture
 
+                        profile["controller_actions"].append(
+                            (time.perf_counter() - action_start) * 1000
+                        )
+
                     else:
 
                         current_state = agent.update(
@@ -460,7 +530,30 @@ else:
                     color = (255, 0, 0)
 
                 # --------------------------------------
-                # 15. DISPLAY INFORMATION
+                # 15. FPS MEASUREMENT
+                # --------------------------------------
+
+                elapsed_time = time.perf_counter() - fps_start_time
+
+                if elapsed_time >= 1.0:
+
+                    current_fps = fps_frame_count / elapsed_time
+
+                    fps_frame_count = 0
+                    fps_start_time = time.perf_counter()
+
+                cv2.putText(
+                    frame,
+                    f"FPS: {current_fps:.1f}",
+                    (30, 280),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.7,
+                    (0, 255, 255),
+                    2
+                )
+
+                # --------------------------------------
+                # 16. DISPLAY INFORMATION
                 # --------------------------------------
 
                 cv2.putText(
@@ -544,8 +637,10 @@ else:
                         )
 
                 # --------------------------------------
-                # 16. DISPLAY CAMERA
+                # 17. DISPLAY TIMING
                 # --------------------------------------
+
+                display_start = time.perf_counter()
 
                 cv2.imshow(
                     WINDOW_NAME,
@@ -553,6 +648,10 @@ else:
                 )
 
                 key = cv2.waitKey(1) & 0xFF
+
+                profile["display"].append(
+                    (time.perf_counter() - display_start) * 1000
+                )
 
                 # Emergency stop
                 if key == 27:
@@ -586,4 +685,43 @@ else:
         camera.release()
         cv2.destroyAllWindows()
 
-        print("Controller stopped.")
+        # ------------------------------------------
+        # 18. FINAL PERFORMANCE RESULTS
+        # ------------------------------------------
+
+        total_runtime = (
+            time.perf_counter() - controller_start_time
+        )
+
+        if total_runtime > 0 and total_frames > 0:
+
+            average_fps = total_frames / total_runtime
+
+            print("\n========== CONTROLLER PERFORMANCE ==========")
+            print("Total processed frames:", total_frames)
+            print(f"Total runtime: {total_runtime:.2f} seconds")
+            print(f"Average FPS: {average_fps:.2f}")
+
+        # ------------------------------------------
+        # 19. DETAILED PERFORMANCE PROFILE
+        # ------------------------------------------
+
+        print("\n========== DETAILED PERFORMANCE PROFILE ==========")
+
+        for stage, measurements in profile.items():
+
+            if measurements:
+
+                average = sum(measurements) / len(measurements)
+                maximum = max(measurements)
+
+                print(f"\n{stage.replace('_', ' ').title()}")
+                print(f"Average time: {average:.3f} ms")
+                print(f"Maximum time: {maximum:.3f} ms")
+                print(f"Samples: {len(measurements)}")
+
+            else:
+
+                print(f"\n{stage.replace('_', ' ').title()}: No samples")
+
+        print("\nController stopped.")
