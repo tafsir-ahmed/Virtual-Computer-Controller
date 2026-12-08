@@ -5,6 +5,8 @@ from enum import Enum
 class AgentState(Enum):
 
     NO_HAND = "NO HAND"
+
+    # Existing mouse-control states
     MOVE = "MOVE"
     LEFT_CLICK = "LEFT CLICK"
     DRAG = "DRAG"
@@ -12,6 +14,12 @@ class AgentState(Enum):
     SCROLL = "SCROLL"
     PAUSED = "PAUSED"
     EMERGENCY_STOP = "EMERGENCY STOP"
+
+    # New application-control states
+    OPEN_NOTEPAD = "OPEN NOTEPAD"
+    OPEN_CALCULATOR = "OPEN CALCULATOR"
+    OPEN_FILE_EXPLORER = "OPEN FILE EXPLORER"
+    CLOSE_APP = "CLOSE APP"
 
 
 class StateMachine:
@@ -47,7 +55,12 @@ class StateMachine:
                 "LEFT_CLICK": AgentState.LEFT_CLICK,
                 "RIGHT_CLICK": AgentState.RIGHT_CLICK,
                 "SCROLL": AgentState.SCROLL,
-                "PAUSE": AgentState.PAUSED
+                "PAUSE": AgentState.PAUSED,
+
+                "OPEN_NOTEPAD": AgentState.OPEN_NOTEPAD,
+                "OPEN_CALCULATOR": AgentState.OPEN_CALCULATOR,
+                "OPEN_FILE_EXPLORER": AgentState.OPEN_FILE_EXPLORER,
+                "CLOSE_APP": AgentState.CLOSE_APP
             }
 
             if predicted_gesture not in gesture_states:

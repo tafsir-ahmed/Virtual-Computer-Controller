@@ -16,12 +16,17 @@ DATASET_PATH = "data/gesture_dataset.csv"
 
 SAMPLE_INTERVAL = 0.1
 
+# Original five gestures + four application-control gestures
 GESTURES = {
     "1": "MOVE",
     "2": "LEFT_CLICK",
     "3": "RIGHT_CLICK",
     "4": "SCROLL",
-    "5": "PAUSE"
+    "5": "PAUSE",
+    "6": "OPEN_NOTEPAD",
+    "7": "OPEN_CALCULATOR",
+    "8": "OPEN_FILE_EXPLORER",
+    "9": "CLOSE_APP"
 }
 
 
@@ -36,10 +41,10 @@ def extract_features(hand):
         for point in hand
     ], dtype=float)
 
-    # Move the wrist to the origin.
+    # Move wrist to origin
     landmarks = landmarks - landmarks[0]
 
-    # Normalize hand size.
+    # Normalize hand size
     scale = np.max(np.linalg.norm(landmarks, axis=1))
 
     if scale == 0:
@@ -47,7 +52,7 @@ def extract_features(hand):
 
     landmarks = landmarks / scale
 
-    # Convert 21 landmarks into 63 features.
+    # 21 landmarks x 3 coordinates = 63 features
     return landmarks.flatten()
 
 
@@ -66,6 +71,8 @@ for i in range(21):
 
 header = feature_names + ["label"]
 
+os.makedirs(os.path.dirname(DATASET_PATH), exist_ok=True)
+
 file_exists = (
     os.path.exists(DATASET_PATH)
     and os.path.getsize(DATASET_PATH) > 0
@@ -74,7 +81,6 @@ file_exists = (
 if not file_exists:
 
     with open(DATASET_PATH, "w", newline="") as file:
-
         writer = csv.writer(file)
         writer.writerow(header)
 
@@ -125,16 +131,27 @@ try:
 
     with HandLandmarker.create_from_options(options) as landmarker:
 
-        print("\nGESTURE DATA COLLECTOR")
-        print("----------------------")
+        print("\n======================================")
+        print("       GESTURE DATA COLLECTOR")
+        print("======================================")
+
+        print("\nORIGINAL GESTURES")
         print("1 - MOVE")
         print("2 - LEFT_CLICK")
         print("3 - RIGHT_CLICK")
         print("4 - SCROLL")
         print("5 - PAUSE")
+
+        print("\nAPPLICATION CONTROL GESTURES")
+        print("6 - OPEN_NOTEPAD (THUMBS UP)")
+        print("7 - OPEN_CALCULATOR (THREE FINGERS)")
+        print("8 - OPEN_FILE_EXPLORER (FOUR FINGERS)")
+        print("9 - CLOSE_APP (THUMBS DOWN)")
+
+        print("\nCONTROLS")
         print("SPACE - Start/stop recording")
         print("Q - Quit")
-        print("----------------------")
+        print("======================================")
 
         while True:
 
@@ -165,6 +182,10 @@ try:
 
             hand_detected = False
 
+            # --------------------------------------
+            # HAND DETECTION
+            # --------------------------------------
+
             if result.hand_landmarks:
 
                 hand_detected = True
@@ -173,6 +194,7 @@ try:
 
                 height, width, _ = frame.shape
 
+                # Draw hand landmarks
                 for point in hand:
 
                     px = int(point.x * width)
@@ -187,6 +209,10 @@ try:
                     )
 
                 current_time = time.monotonic()
+
+                # ----------------------------------
+                # SAVE GESTURE SAMPLE
+                # ----------------------------------
 
                 if (
                     recording
@@ -228,7 +254,10 @@ try:
                 2
             )
 
-            status = "RECORDING" if recording else "NOT RECORDING"
+            status = (
+                "RECORDING" if recording
+                else "NOT RECORDING"
+            )
 
             cv2.putText(
                 frame,
@@ -250,6 +279,7 @@ try:
                 2
             )
 
+            # Display newly collected sample counts
             y_position = 145
 
             for gesture, count in sample_counts.items():
@@ -259,12 +289,12 @@ try:
                     f"{gesture}: {count}",
                     (20, y_position),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55,
+                    0.48,
                     (255, 255, 255),
                     1
                 )
 
-                y_position += 30
+                y_position += 27
 
             cv2.imshow(
                 "Gesture Data Collector",
@@ -277,15 +307,20 @@ try:
 
             key = cv2.waitKey(1) & 0xFF
 
-            if chr(key) in GESTURES:
+            # Select gesture using keys 1-9
+            if key != 255 and chr(key) in GESTURES:
 
                 selected_gesture = GESTURES[chr(key)]
+
                 recording = False
                 last_sample_time = 0
 
-                print(f"\nSelected: {selected_gesture}")
+                print(
+                    f"\nSelected gesture: {selected_gesture}"
+                )
 
-            elif key == 32:  # SPACE
+            # Start or stop recording
+            elif key == 32:
 
                 if selected_gesture is None:
 
@@ -296,29 +331,37 @@ try:
                     recording = not recording
                     last_sample_time = 0
 
-                    print(
-                        "Recording started."
-                        if recording
-                        else "Recording stopped."
-                    )
+                    if recording:
+                        print(
+                            f"Recording {selected_gesture}..."
+                        )
+                    else:
+                        print(
+                            f"Stopped recording {selected_gesture}."
+                        )
 
+            # Quit
             elif key == ord("q"):
 
                 break
 
+
 except Exception as error:
 
-    print("Error:", error)
+    print("\nERROR:", error)
+
 
 finally:
 
     camera.release()
     cv2.destroyAllWindows()
 
-    print("\nDATA COLLECTION FINISHED")
-    print("------------------------")
+    print("\n======================================")
+    print("       DATA COLLECTION FINISHED")
+    print("======================================")
 
     for gesture, count in sample_counts.items():
-        print(f"{gesture}: {count} samples")
+
+        print(f"{gesture}: {count} new samples")
 
     print(f"\nDataset saved at: {DATASET_PATH}")

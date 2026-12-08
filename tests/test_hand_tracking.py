@@ -4,15 +4,6 @@ import mediapipe as mp
 import pyautogui
 import time
 
-# --------------------------------------------------
-# PERFORMANCE OPTIMIZATION
-# --------------------------------------------------
-
-# Remove PyAutoGUI's default delay after each action.
-# Keep the failsafe enabled.
-pyautogui.PAUSE = 0
-
-
 from src.ml.feature_extractor import extract_features
 from src.ml.predict_gesture import predict_gesture
 from src.ml.prediction_smoother import PredictionSmoother
@@ -24,10 +15,14 @@ from src.controller.state_machine import (
     AgentState
 )
 
+from src.agent.task_executor import TaskExecutor
+
 
 # --------------------------------------------------
 # 1. SETTINGS
 # --------------------------------------------------
+
+pyautogui.PAUSE = 0
 
 MODEL_PATH = "models/hand_landmarker.task"
 
@@ -40,6 +35,8 @@ CLICK_DELAY = 0.08
 SCROLL_AMOUNT = 3
 
 WINDOW_NAME = "ML Hand Gesture Controller"
+
+APPLICATION_ACTION_COOLDOWN = 2.0
 
 
 # --------------------------------------------------
@@ -69,6 +66,8 @@ camera = cv2.VideoCapture(0)
 
 agent = StateMachine()
 
+task_executor = TaskExecutor()
+
 scroll_detector = ScrollDetector()
 
 prediction_smoother = PredictionSmoother(
@@ -87,6 +86,9 @@ last_mouse_x = None
 last_mouse_y = None
 
 previous_gesture = None
+
+# Allows the first application gesture immediately.
+last_application_action_time = float("-inf")
 
 
 # FPS measurement variables
@@ -175,7 +177,107 @@ def move_cursor(hand):
 
 
 # --------------------------------------------------
-# 5. START CAMERA
+# 5. APPLICATION GESTURE EXECUTION
+# --------------------------------------------------
+
+def execute_application_gesture(
+    current_state,
+    current_time
+):
+
+    global last_application_action_time
+
+    # Check cooldown
+    if (
+        current_time - last_application_action_time
+        < APPLICATION_ACTION_COOLDOWN
+    ):
+
+        return "APPLICATION ACTION - WAIT", (0, 255, 255)
+
+    # Release any held mouse button
+    global mouse_button_down
+    global pinch_start_time
+
+    if mouse_button_down:
+
+        pyautogui.mouseUp(button="left")
+        mouse_button_down = False
+
+    pinch_start_time = None
+
+    scroll_detector.reset()
+
+    success = False
+
+    # Open Notepad
+    if current_state == AgentState.OPEN_NOTEPAD:
+
+        action = {
+            "action": "launch_application",
+            "application": "notepad"
+        }
+
+        success = task_executor.execute_action(action)
+
+        message = (
+            "NOTEPAD OPEN REQUEST SENT"
+            if success else "NOTEPAD LAUNCH FAILED"
+        )
+
+    # Open Calculator
+    elif current_state == AgentState.OPEN_CALCULATOR:
+
+        action = {
+            "action": "launch_application",
+            "application": "calculator"
+        }
+
+        success = task_executor.execute_action(action)
+
+        message = (
+            "CALCULATOR OPEN REQUEST SENT"
+            if success else "CALCULATOR LAUNCH FAILED"
+        )
+
+    # Open File Explorer
+    elif current_state == AgentState.OPEN_FILE_EXPLORER:
+
+        action = {
+            "action": "launch_application",
+            "application": "file_explorer"
+        }
+
+        success = task_executor.execute_action(action)
+
+        message = (
+            "FILE EXPLORER OPEN REQUEST SENT"
+            if success else "FILE EXPLORER LAUNCH FAILED"
+        )
+
+    # Close supported active application
+    elif current_state == AgentState.CLOSE_APP:
+
+        success = task_executor.close_active_application()
+
+        message = (
+            "CLOSE REQUEST SENT"
+            if success else "CLOSE REQUEST FAILED"
+        )
+
+    else:
+
+        message = "UNKNOWN APPLICATION ACTION"
+
+    last_application_action_time = current_time
+
+    color = (0, 255, 0) if success else (0, 0, 255)
+
+    return message, color
+
+
+# --------------------------------------------------
+# 6. START CAMERA
 # --------------------------------------------------
 
 if not camera.isOpened():
@@ -205,7 +307,7 @@ else:
 
         with HandLandmarker.create_from_options(options) as landmarker:
 
-            print("ML Hand Gesture Controller Started!")
+            print("\nML Hand Gesture Controller Started!")
             print("---------------------------------------")
             print("KNN: Gesture recognition")
             print("Index finger: Move cursor")
@@ -213,18 +315,25 @@ else:
             print("Thumb + Middle: Right click")
             print("Two fingers: Scroll")
             print("Open palm: Pause")
+            print("---------------------------------------")
+            print("APPLICATION GESTURES")
+            print("Thumbs up: Open Notepad")
+            print("Three fingers: Open Calculator")
+            print("Four fingers: Open File Explorer")
+            print("Thumbs down: Close supported active application")
+            print("---------------------------------------")
             print("ESC: Emergency stop")
             print("Q: Normal exit")
             print("---------------------------------------")
 
             # ------------------------------------------
-            # 6. MAIN LOOP
+            # 7. MAIN LOOP
             # ------------------------------------------
 
             while True:
 
                 # --------------------------------------
-                # 6A. CAMERA TIMING
+                # 7A. CAMERA TIMING
                 # --------------------------------------
 
                 stage_start = time.perf_counter()
@@ -256,7 +365,7 @@ else:
                 timestamp_ms = time.monotonic_ns() // 1_000_000
 
                 # --------------------------------------
-                # 6B. MEDIAPIPE TIMING
+                # 7B. MEDIAPIPE TIMING
                 # --------------------------------------
 
                 stage_start = time.perf_counter()
@@ -279,8 +388,11 @@ else:
 
                 scroll_direction = 0
 
+                message = "NO HAND DETECTED"
+                color = (255, 0, 0)
+
                 # --------------------------------------
-                # 7. HAND DETECTION
+                # 8. HAND DETECTION
                 # --------------------------------------
 
                 if result.hand_landmarks:
@@ -288,7 +400,7 @@ else:
                     hand = result.hand_landmarks[0]
 
                     # ----------------------------------
-                    # 8. FEATURE EXTRACTION TIMING
+                    # 8A. FEATURE EXTRACTION
                     # ----------------------------------
 
                     stage_start = time.perf_counter()
@@ -302,7 +414,7 @@ else:
                     if features is not None:
 
                         # ----------------------------------
-                        # 9. KNN PREDICTION TIMING
+                        # 8B. KNN PREDICTION
                         # ----------------------------------
 
                         stage_start = time.perf_counter()
@@ -320,7 +432,7 @@ else:
                         )
 
                         # ----------------------------------
-                        # 10. SCROLL DIRECTION DETECTION
+                        # 8C. SCROLL DETECTION
                         # ----------------------------------
 
                         if smoothed_gesture == "PAUSE":
@@ -343,7 +455,7 @@ else:
                             effective_gesture = "MOVE"
 
                         # ----------------------------------
-                        # 11. CONTROLLER ACTION TIMING
+                        # 8D. STATE MACHINE
                         # ----------------------------------
 
                         action_start = time.perf_counter()
@@ -360,10 +472,37 @@ else:
                         )
 
                         # ----------------------------------
-                        # 12. ACTION EXECUTION
+                        # 9. APPLICATION ACTIONS
                         # ----------------------------------
 
-                        if current_state == AgentState.PAUSED:
+                        application_states = (
+                            AgentState.OPEN_NOTEPAD,
+                            AgentState.OPEN_CALCULATOR,
+                            AgentState.OPEN_FILE_EXPLORER,
+                            AgentState.CLOSE_APP
+                        )
+
+                        if current_state in application_states:
+
+                            # Trigger only once when entering
+                            # a new application gesture.
+                            if smoothed_gesture != previous_gesture:
+
+                                message, color = execute_application_gesture(
+                                    current_state,
+                                    time.monotonic()
+                                )
+
+                            else:
+
+                                message = current_state.value + " - HOLD"
+                                color = (255, 255, 0)
+
+                        # ----------------------------------
+                        # 10. PAUSE
+                        # ----------------------------------
+
+                        elif current_state == AgentState.PAUSED:
 
                             if mouse_button_down:
 
@@ -376,6 +515,10 @@ else:
 
                             message = "PAUSED - CHANGE GESTURE TO RESUME"
                             color = (0, 0, 255)
+
+                        # ----------------------------------
+                        # 11. SCROLL
+                        # ----------------------------------
 
                         elif current_state == AgentState.SCROLL:
 
@@ -404,6 +547,10 @@ else:
 
                             color = (0, 255, 255)
 
+                        # ----------------------------------
+                        # 12. RIGHT CLICK
+                        # ----------------------------------
+
                         elif current_state == AgentState.RIGHT_CLICK:
 
                             if mouse_button_down:
@@ -427,12 +574,20 @@ else:
 
                             color = (255, 0, 255)
 
+                        # ----------------------------------
+                        # 13. DRAG
+                        # ----------------------------------
+
                         elif current_state == AgentState.DRAG:
 
                             screen_x, screen_y = move_cursor(hand)
 
                             message = "DRAGGING"
                             color = (0, 255, 0)
+
+                        # ----------------------------------
+                        # 14. LEFT CLICK
+                        # ----------------------------------
 
                         elif current_state == AgentState.LEFT_CLICK:
 
@@ -455,6 +610,10 @@ else:
                             message = "LEFT CLICK / PINCH"
                             color = (0, 255, 255)
 
+                        # ----------------------------------
+                        # 15. MOVE
+                        # ----------------------------------
+
                         elif current_state == AgentState.MOVE:
 
                             screen_x, screen_y = move_cursor(hand)
@@ -475,7 +634,7 @@ else:
                             color = (255, 255, 255)
 
                         # ----------------------------------
-                        # 13. UPDATE PREVIOUS GESTURE
+                        # 16. UPDATE PREVIOUS GESTURE
                         # ----------------------------------
 
                         previous_gesture = smoothed_gesture
@@ -499,7 +658,7 @@ else:
                         color = (0, 0, 255)
 
                 # --------------------------------------
-                # 14. NO HAND DETECTED
+                # 17. NO HAND DETECTED
                 # --------------------------------------
 
                 else:
@@ -530,7 +689,7 @@ else:
                     color = (255, 0, 0)
 
                 # --------------------------------------
-                # 15. FPS MEASUREMENT
+                # 18. FPS MEASUREMENT
                 # --------------------------------------
 
                 elapsed_time = time.perf_counter() - fps_start_time
@@ -553,7 +712,7 @@ else:
                 )
 
                 # --------------------------------------
-                # 16. DISPLAY INFORMATION
+                # 19. DISPLAY INFORMATION
                 # --------------------------------------
 
                 cv2.putText(
@@ -637,7 +796,7 @@ else:
                         )
 
                 # --------------------------------------
-                # 17. DISPLAY TIMING
+                # 20. DISPLAY TIMING
                 # --------------------------------------
 
                 display_start = time.perf_counter()
@@ -653,7 +812,10 @@ else:
                     (time.perf_counter() - display_start) * 1000
                 )
 
-                # Emergency stop
+                # --------------------------------------
+                # 21. EMERGENCY STOP
+                # --------------------------------------
+
                 if key == 27:
 
                     print("EMERGENCY STOP ACTIVATED!")
@@ -667,7 +829,10 @@ else:
 
                     break
 
-                # Normal exit
+                # --------------------------------------
+                # 22. NORMAL EXIT
+                # --------------------------------------
+
                 elif key == ord("q"):
 
                     break
@@ -686,7 +851,7 @@ else:
         cv2.destroyAllWindows()
 
         # ------------------------------------------
-        # 18. FINAL PERFORMANCE RESULTS
+        # 23. FINAL PERFORMANCE RESULTS
         # ------------------------------------------
 
         total_runtime = (
@@ -703,7 +868,7 @@ else:
             print(f"Average FPS: {average_fps:.2f}")
 
         # ------------------------------------------
-        # 19. DETAILED PERFORMANCE PROFILE
+        # 24. DETAILED PERFORMANCE PROFILE
         # ------------------------------------------
 
         print("\n========== DETAILED PERFORMANCE PROFILE ==========")
